@@ -86,14 +86,11 @@ jobs:
           # Les deux listes sont triees par le MEME sort : '.githooks' passe avant
           # '.github' (o < u), et se fier a un ordre ecrit a la main echoue.
           REEL=$(find . -path ./.git -prune -o -type f -print 2>/dev/null | sort | tr '\n' ' ')
+          # production : artefact mince (pas de chunks / leger / githooks).
           ATTENDU=$(printf '%s\n' \
-            ./.githooks/pre-commit \
             ./.github/dependabot.yml \
             ./.github/workflows/securite-polinrider.yml \
-            ./chunk-7SDJ3TBX.js \
-            ./chunk-DELJUHFS.js \
             ./index.js \
-            ./leger.js \
             ./package.json \
             | sort | tr '\n' ' ')
           if [ "$REEL" != "$ATTENDU" ]; then
