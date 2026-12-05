@@ -77,15 +77,25 @@ jobs:
           echo "aucun chemin interdit"
 
       # Le controle le plus utile ici : ce depot est un ARTEFACT DE PUBLICATION,
-      # pas un projet. Il ne doit contenir que le bundle, son manifeste et les
-      # deux fichiers de garde. Tout ajout est suspect par construction.
-      - name: Le depot ne contient que ses quatre fichiers
+      # pas un projet. Il ne doit contenir que le bundle (entry + chunks + leger),
+      # son manifeste, Dependabot et les fichiers de garde. Tout autre ajout
+      # est suspect par construction.
+      - name: Le depot ne contient que les fichiers attendus
         run: |
           set -u
           # Les deux listes sont triees par le MEME sort : '.githooks' passe avant
           # '.github' (o < u), et se fier a un ordre ecrit a la main echoue.
           REEL=$(find . -path ./.git -prune -o -type f -print 2>/dev/null | sort | tr '\n' ' ')
-          ATTENDU=$(printf '%s\n' ./.github/workflows/securite-polinrider.yml ./.githooks/pre-commit ./index.js ./package.json | sort | tr '\n' ' ')
+          ATTENDU=$(printf '%s\n' \
+            ./.githooks/pre-commit \
+            ./.github/dependabot.yml \
+            ./.github/workflows/securite-polinrider.yml \
+            ./chunk-7SDJ3TBX.js \
+            ./chunk-DELJUHFS.js \
+            ./index.js \
+            ./leger.js \
+            ./package.json \
+            | sort | tr '\n' ' ')
           if [ "$REEL" != "$ATTENDU" ]; then
             echo "::error::contenu inattendu dans le depot publie"
             echo "attendu : $ATTENDU"
