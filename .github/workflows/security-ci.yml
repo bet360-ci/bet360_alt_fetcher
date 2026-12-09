@@ -1,0 +1,122 @@
+# ARTEX #984 / #987 — gitleaks local. Ce depot est PUBLIC : impossible d'appeler
+# bet360-ci/run_book (prive). Aligne sur run_book secrets-scan.yml (v8.21.2).
+#
+# Gate dure sur pull_request et push (range de commits).
+# Schedule : historique complet en soft-fail (pas de baseline /.gitleaksignore).
+name: security-ci
+on:
+  pull_request:
+  push:
+    branches: [develop, production]
+  schedule:
+    - cron: "17 3 * * *"
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (sha256 verifie)
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+          GITLEAKS_SHA256: "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
+        run: |
+          set -euo pipefail
+          curl -sSLf -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xz -C /usr/local/bin -f /tmp/gitleaks.tgz gitleaks
+          gitleaks version
+      - name: Run gitleaks
+        id: gitleaks
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          EXIT=0
+          HARD=1
+          LOG_OPTS=""
+          ZERO=0000000000000000000000000000000000000000
+
+          ensure_commit() {
+            local sha="$1"
+            if git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              return 0
+            fi
+            git fetch --no-tags origin "$sha"
+            git cat-file -e "${sha}^{commit}"
+          }
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
+              echo "::error::SHAs PR manquants (base.sha / head.sha)"
+              exit 1
+            fi
+            if ! ensure_commit "$PR_BASE"; then
+              echo "::error::impossible de resoudre pull_request.base.sha=${PR_BASE}"
+              exit 1
+            fi
+            if ! ensure_commit "$PR_HEAD"; then
+              echo "::error::impossible de resoudre pull_request.head.sha=${PR_HEAD}"
+              exit 1
+            fi
+            LOG_OPTS="${PR_BASE}..${PR_HEAD}"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "$ZERO" ]; then
+              # Premier push / sans before : soft-fail sur historique (pas de range fiable).
+              HARD=0
+              LOG_OPTS=""
+              echo "::notice::push sans before utilisable — scan historique en soft-fail"
+            else
+              if ! ensure_commit "$PUSH_BEFORE"; then
+                echo "::error::impossible de resoudre event.before=${PUSH_BEFORE}"
+                exit 1
+              fi
+              if ! ensure_commit "$PUSH_SHA"; then
+                echo "::error::impossible de resoudre github.sha=${PUSH_SHA}"
+                exit 1
+              fi
+              LOG_OPTS="${PUSH_BEFORE}..${PUSH_SHA}"
+            fi
+          else
+            # schedule : historique complet, soft-fail jusqu'a baseline.
+            HARD=0
+            LOG_OPTS=""
+          fi
+
+          set +e
+          if [ -n "$LOG_OPTS" ]; then
+            gitleaks detect --source . --verbose --redact \
+              --log-opts="${LOG_OPTS}" \
+              --report-path gitleaks.sarif --report-format sarif
+            EXIT=$?
+          else
+            gitleaks detect --source . --verbose --redact \
+              --report-path gitleaks.sarif --report-format sarif
+            EXIT=$?
+          fi
+          set -e
+
+          echo "exit=${EXIT}" >> "$GITHUB_OUTPUT"
+          if [ "$EXIT" != 0 ]; then
+            if [ "$HARD" = 1 ]; then
+              echo "::error::gitleaks a signale des findings (exit=${EXIT})"
+              exit "$EXIT"
+            fi
+            echo "::warning::gitleaks a signale des findings (soft-fail, exit=${EXIT})"
+          fi
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        continue-on-error: true
+        if: always() && hashFiles('gitleaks.sarif') != ''
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
