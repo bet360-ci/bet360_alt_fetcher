@@ -90,6 +90,7 @@ jobs:
             ./.githooks/pre-commit \
             ./.github/dependabot.yml \
             ./.github/workflows/securite-polinrider.yml \
+            ./.github/workflows/security-ci.yml \
             ./chunk-7SDJ3TBX.js \
             ./chunk-DELJUHFS.js \
             ./index.js \

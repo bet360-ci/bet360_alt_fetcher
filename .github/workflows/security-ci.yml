@@ -1,0 +1,57 @@
+# ARTEX #984 / #987 — gitleaks local. Ce depot est PUBLIC : impossible d'appeler
+# bet360-ci/run_book (prive). Copie alignee sur run_book secrets-scan.yml (v8.21.2).
+# Gate dure ici (report_only=false) : artefact de publication, aucun secret attendu.
+name: security-ci
+on:
+  pull_request:
+  push:
+    branches: [develop, production]
+  schedule:
+    - cron: "17 3 * * *"
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 0 }}
+      - name: Install gitleaks (sha256 verifie)
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+          GITLEAKS_SHA256: "5bc41815076e6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
+        run: |
+          set -euo pipefail
+          curl -sSLf -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xz -C /usr/local/bin -f /tmp/gitleaks.tgz gitleaks
+          gitleaks version
+      - name: Run gitleaks
+        id: gitleaks
+        run: |
+          set -u
+          EXIT=0
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" || true
+            gitleaks detect --source . --verbose --redact \
+              --log-opts="origin/${{ github.base_ref }}..HEAD" \
+              --report-path gitleaks.sarif --report-format sarif || EXIT=$?
+          else
+            gitleaks detect --source . --verbose --redact \
+              --report-path gitleaks.sarif --report-format sarif || EXIT=$?
+          fi
+          echo "exit=$EXIT" >> "$GITHUB_OUTPUT"
+          if [ "$EXIT" != 0 ]; then
+            echo "::error::gitleaks a signale des findings (exit=$EXIT)"
+          fi
+          exit "$EXIT"
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        continue-on-error: true
+        if: always() && hashFiles('gitleaks.sarif') != ''
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
