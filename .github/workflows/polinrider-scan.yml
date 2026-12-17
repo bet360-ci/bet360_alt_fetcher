@@ -1,0 +1,82 @@
+# Logique PolinRider autonome (workflow_call local).
+# Appele depuis securite-polinrider.yml pour exposer le check
+# « polinrider / polinrider-scan » exige par la branch protection
+# (meme nom que les depots qui appellent run_book).
+#
+# PIEGE YAML : dans un bloc `run: |`, toute continuation doit rester INDENTEE.
+name: polinrider-scan
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  polinrider-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # `grep -F` (chaines litterales) et JAMAIS une regex bricolee : un
+      # echappement invalide fait sortir grep en code 2 et n'examine RIEN.
+      #
+      # ORDRE DES ARGUMENTS : les `--include` doivent passer AVANT le motif,
+      # et le motif par `-e`. Sinon `--` termine les options.
+      - name: Signatures PolinRider dans le bundle
+        run: |
+          set -u
+          TROUVE=0
+          for M in "global['!']=" 'global.i="A9-' "global['_V']" 'atob(process.env' 'createRequire(import.meta.url)'; do
+            if grep -rlF --include='*.js' --include='*.json' -e "$M" . 2>/dev/null | grep -q .; then
+              echo "::error::signature PolinRider trouvee : $M"
+              grep -rlF --include='*.js' --include='*.json' -e "$M" . 2>/dev/null
+              TROUVE=1
+            fi
+          done
+          [ "$TROUVE" -eq 0 ] || exit 1
+          echo "aucune signature de contenu"
+
+      - name: Bloc de 150+ espaces suivi de code
+        run: |
+          set -u
+          if grep -rnE --include='*.js' --include='*.json' -e ' {150,}[^ ]' . 2>/dev/null | grep -q .; then
+            echo "::error::bloc de 150+ espaces suivi de code — camouflage PolinRider"
+            grep -rnE --include='*.js' --include='*.json' -e ' {150,}[^ ]' . 2>/dev/null | cut -c1-160
+            exit 1
+          fi
+          echo "aucun bloc d'espaces suspect"
+
+      - name: Chemins interdits (fausses polices, .vscode)
+        run: |
+          set -u
+          H=$(find . -path ./.git -prune -o \( -path '*/fonts/fa-*' -o -path '*/.vscode/*' \) -print 2>/dev/null)
+          if [ -n "$H" ]; then
+            echo "::error::chemin interdit present"
+            echo "$H"
+            exit 1
+          fi
+          echo "aucun chemin interdit"
+
+      - name: Le depot ne contient que les fichiers attendus
+        run: |
+          set -u
+          # Les deux listes sont triees par le MEME sort : '.githooks' passe avant
+          # '.github' (o < u), et se fier a un ordre ecrit a la main echoue.
+          REEL=$(find . -path ./.git -prune -o -type f -print 2>/dev/null | sort | tr '\n' ' ')
+          ATTENDU=$(printf '%s\n' \
+            ./.githooks/pre-commit \
+            ./.github/dependabot.yml \
+            ./.github/workflows/polinrider-scan.yml \
+            ./.github/workflows/securite-polinrider.yml \
+            ./.github/workflows/security-ci.yml \
+            ./chunk-7SDJ3TBX.js \
+            ./chunk-DELJUHFS.js \
+            ./index.js \
+            ./leger.js \
+            ./package.json \
+            | sort | tr '\n' ' ')
+          if [ "$REEL" != "$ATTENDU" ]; then
+            echo "::error::contenu inattendu dans le depot publie"
+            echo "attendu : $ATTENDU"
+            echo "reel    : $REEL"
+            exit 1
+          fi
+          echo "contenu conforme"
